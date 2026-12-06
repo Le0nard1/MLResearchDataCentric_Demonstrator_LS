@@ -317,8 +317,13 @@ def run_one(task, cond, seed, arm_hps, keep_maps=False):
     res_tr = np.abs(y_tr - m0.predict(X_tr))
     # Diagnosis on every labelled example (training residuals + held-out errors):
     # the setup pilot showed a held-out 20% alone too sparse to localise the region.
-    X_d = X if FIXED["diag"] == "all" else X_val
-    err_d = np.abs((y if FIXED["diag"] == "all" else y_val) - m0.predict(X_d))
+    # diag="train" (rebuttal): the training residuals only, as the no-reserve setting
+    # and the per-point competitors use.
+    if FIXED["diag"] == "train":
+        X_d, err_d = X_tr, res_tr
+    else:
+        X_d = X if FIXED["diag"] == "all" else X_val
+        err_d = np.abs((y if FIXED["diag"] == "all" else y_val) - m0.predict(X_d))
     c_hat, ext, p_gate = diagnose(X_d, err_d, np.random.RandomState(seed + 7),
                                   support=X if task == "california" else None)
 
@@ -508,6 +513,9 @@ def main_stage(workers, tasks):
                 maps_all.setdefault(f"{task}__{k}", []).append(v)
     df = pd.DataFrame(rows_all)
     maps_all = {k: np.asarray(v) for k, v in maps_all.items()}
+    if FIXED["diag"] != "all":                        # rebuttal variant: separate files
+        df.to_csv(RES / f"fixed_data_diag_{FIXED['diag']}.csv", index=False)
+        return
     if (RES / "fixed_data.csv").exists():             # keep the other tasks' results
         old = pd.read_csv(RES / "fixed_data.csv")
         df = pd.concat([old[~old.task.isin(tasks)], df])
@@ -524,7 +532,12 @@ def main():
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--tasks", nargs="+", default=list(CONDITIONS))
     ap.add_argument("--arms", nargs="+", default=None, help="pilot: arms to tune")
+    ap.add_argument("--diag", choices=["all", "val", "train"], default="all",
+                    help="main: errors the weakspot is detected from (train = rebuttal)")
     a = ap.parse_args()
+    FIXED["diag"] = a.diag
+    if a.diag != "all" and a.stage != "main":
+        raise SystemExit("--diag other than 'all' is only supported for --stage main")
     if a.stage == "smoke":
         t0 = time.time()
         for task in REFERENCE:
